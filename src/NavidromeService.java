@@ -115,7 +115,10 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
             Process others=pauseOthers();
             try{
                 if(subsonic==null)throw new IllegalStateException("Navidrome is not configured");
+                long started=System.currentTimeMillis();
                 final Queue result=resolve(request);
+                log("play "+(debug()?request.toString():request.kind)+": "+result.songs.size()+" songs in "+(System.currentTimeMillis()-started)+" ms"
+                    +(debug()?", first: "+result.songs.get(0):""));
                 if(request_generation!=generation)return;
                 waitFor(others);
                 activate();
@@ -125,15 +128,17 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
                     if(request_generation==generation&&!more.isEmpty())post(new Runnable(){public void run(){player.append(more);}});
                 }
                 error="";
-            }catch(Exception failure){
+            }catch(Throwable failure){
                 waitFor(others);
                 failures++;error=message(failure);
+                log("play "+request.kind+" failed: "+error);
                 beep();
             }
         }});
     }
     void control(final CommandParser.Control control){
         controls++;
+        log("control "+control);
         if("pause".equals(control.command)||"stop".equals(control.command))generation++;
         if("stop".equals(control.command))deactivate();
         if("resume".equals(control.command)){
@@ -167,7 +172,7 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
         }});
     }
     void post(Runnable task){main.post(task);}
-    static String message(Exception failure){
+    static String message(Throwable failure){
         Throwable cause=failure;while(cause.getCause()!=null)cause=cause.getCause();
         String text=cause.getMessage();return text==null?cause.getClass().getSimpleName():text.replace('"','\'');
     }
@@ -185,11 +190,40 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
      * No package is assumed: without Spotify TV or NewPipe there is simply nothing to pause.
      */
     Process pauseOthers(){
+        if(pauseSessions())return null;
         try{
+            // Fallback: the same through MediaSessionManager in a short-lived helper process.
             ProcessBuilder builder=new ProcessBuilder("/system/bin/app_process","/system/bin","NavidromeTool","pause-others").redirectErrorStream(true);
             builder.environment().put("CLASSPATH",new File(directory,"navidrome.jar").getPath());
             return builder.start();
         }catch(Exception failure){return null;}
+    }
+    /**
+     * Android 6 media_session binder, called directly: no second app_process with a full
+     * ActivityThread, which costs tens of megabytes on every request. Root passes the
+     * MEDIA_CONTENT_CONTROL check. Returns false when this firmware's interface differs.
+     */
+    static boolean pauseSessions(){
+        try{
+            Object binder=Class.forName("android.os.ServiceManager").getMethod("getService",String.class).invoke(null,"media_session");
+            if(binder==null)return false;
+            Class<?> managerType=Class.forName("android.media.session.ISessionManager");
+            Object manager=Class.forName("android.media.session.ISessionManager$Stub").getMethod("asInterface",android.os.IBinder.class).invoke(null,binder);
+            List<?> sessions=(List<?>)managerType.getMethod("getSessions",android.content.ComponentName.class,int.class).invoke(manager,null,0);
+            Class<?> controllerType=Class.forName("android.media.session.ISessionController");
+            java.lang.reflect.Method asController=Class.forName("android.media.session.ISessionController$Stub").getMethod("asInterface",android.os.IBinder.class);
+            for(Object session:sessions){
+                Object controller=asController.invoke(null,session);
+                android.media.session.PlaybackState state=(android.media.session.PlaybackState)controllerType.getMethod("getPlaybackState").invoke(controller);
+                if(state==null||(state.getState()!=android.media.session.PlaybackState.STATE_PLAYING&&state.getState()!=android.media.session.PlaybackState.STATE_BUFFERING))continue;
+                controllerType.getMethod("pause").invoke(controller);
+                log("paused "+controllerType.getMethod("getPackageName").invoke(controller));
+            }
+            return true;
+        }catch(Throwable failure){
+            log("media_session direct call unavailable ("+message(failure)+"), using helper process");
+            return false;
+        }
     }
     static void waitFor(Process child){
         if(child==null)return;
@@ -322,6 +356,7 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
     // ---- Player events (main thread) ----
     public void started(final Item song){
         if(song==null||subsonic==null)return;
+        log("playing "+song.suffix+(debug()?": "+song:""));
         background.execute(new Runnable(){public void run(){try{subsonic.scrobble(song.id,false);}catch(Exception ignored){}}});
     }
     public void listened(final Item song){
@@ -337,7 +372,17 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
             }catch(Exception failure){failures++;error=message(failure);}
         }});
     }
-    public void failed(String reason){failures++;error=reason;}
+    public void failed(String reason){
+        failures++;error=reason;
+        Item song=player.current();
+        log("player error: "+reason+(song==null?"":" ("+song.suffix+(debug()?", "+song:"")+")")
+            +(proxy.error.length()>0?", stream "+proxy.error:""));
+    }
+    boolean debug(){return "1".equals(config.get("DEBUG","0"));}
+    static synchronized void log(String line){
+        System.out.println(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.ROOT).format(new Date())+" "+line);
+        System.out.flush();
+    }
 
     // ---- Local control socket: root only ----
     void serve()throws Exception{
@@ -406,7 +451,9 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
         control.start();
         try{service.voice=new AliceVoice(service);new Thread(service.voice,"alice-ipc").start();}
         catch(Exception failure){service.error="alice: "+message(failure);}
-        System.out.println("station1-navidrome started");
+        String adj="?";
+        try{adj=new String(Subsonic.read(new FileInputStream("/proc/self/oom_score_adj")),"US-ASCII").trim();}catch(Exception ignored){}
+        log("station1-navidrome started, oom_score_adj="+adj+", heap limit "+(Runtime.getRuntime().maxMemory()>>20)+" MB");
         Looper.loop();
     }
 }

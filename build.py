@@ -60,12 +60,12 @@ def main():
     java=java_home()/'bin';android=android_jar();r8=r8_jar()
     classes=WORK/'classes'
     shutil.rmtree(classes,ignore_errors=True);classes.mkdir()
-    run(java/('javac'+EXE),'--release','7','-Xlint:-options','-encoding','UTF-8','-cp',android,'-d',classes,
+    run(java/('javac'+EXE),'-J-Xmx512m','--release','7','-Xlint:-options','-encoding','UTF-8','-cp',android,'-d',classes,
         *[ROOT/'src'/(name+'.java') for name in SOURCES],ROOT/'Check.java')
-    run(java/('java'+EXE),'-Dfile.encoding=UTF-8','-cp',str(classes)+os.pathsep+str(android),'Check')
+    run(java/('java'+EXE),'-Xmx512m','-Dfile.encoding=UTF-8','-cp',str(classes)+os.pathsep+str(android),'Check')
     (WORK/'classes.jar').write_bytes(zip_bytes({p.relative_to(classes).as_posix():p.read_bytes() for p in classes.rglob('*.class') if not p.name.startswith('Check')}))
     dexed=WORK/'dex.jar'
-    run(java/('java'+EXE),'-cp',r8,'com.android.tools.r8.D8','--release','--min-api','23','--no-desugaring','--lib',android,'--output',dexed,WORK/'classes.jar')
+    run(java/('java'+EXE),'-Xmx512m','-cp',r8,'com.android.tools.r8.D8','--release','--min-api','23','--no-desugaring','--lib',android,'--output',dexed,WORK/'classes.jar')
     with zipfile.ZipFile(dexed) as z:jar=zip_bytes({n:z.read(n) for n in z.namelist()})
     (DIST/'navidrome.jar').write_bytes(jar)
 

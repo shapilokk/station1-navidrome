@@ -8,14 +8,24 @@ BB=/sbin/busybox
 [ ! -f "$DIR/disabled" ] || exit 0
 [ -f "$DIR/navidrome.jar" ] || exit 1
 if [ "${1:-}" = supervise ]; then
+    # Started from AliceBridge (an app), the bridge inherits an app's oom_score_adj and the
+    # low memory killer picks it first. -800 is the level of persistent system services;
+    # the service and its helpers inherit it.
+    echo -800 > "/proc/$$/oom_score_adj" 2>/dev/null || true
     count=0
     while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$count" -lt 90 ]; do sleep 2; count=$((count+1)); done
     while [ ! -f "$DIR/disabled" ]; do
         if [ -f "$DIR/service.log" ] && [ "$("$BB" stat -c %s "$DIR/service.log")" -gt 262144 ]; then
             mv "$DIR/service.log" "$DIR/service.log.1"
         fi
+        echo "$(date '+%F %T') starting, oom_score_adj=$(cat "/proc/$$/oom_score_adj" 2>/dev/null)" >>"$DIR/service.log"
         CLASSPATH=$DIR/navidrome.jar app_process /system/bin NavidromeService "$DIR" </dev/null >>"$DIR/service.log" 2>&1
-        echo "$(date '+%F %T') service exited with code $?" >>"$DIR/service.log"
+        code=$?
+        echo "$(date '+%F %T') service exited with code $code" >>"$DIR/service.log"
+        if [ "$code" = 137 ]; then
+            # SIGKILL from outside: keep the kernel's reason (low memory killer / OOM) for diagnosis.
+            dmesg 2>/dev/null | "$BB" grep -iE 'lowmemorykiller|oom|killed process|sigkill' | "$BB" tail -n 4 >>"$DIR/service.log" || true
+        fi
         sleep 5
     done
     exit 0
