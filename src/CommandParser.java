@@ -56,15 +56,17 @@ public final class CommandParser {
         String query=m.group(1)==null?"":m.group(1).trim();
         return request(query);
     }
+    static String edges(String text){return text.replaceAll("^[\\s,;:—–-]+|[\\s,;:—–.!?-]+$","").trim();}
     static Request request(String query){
         boolean shuffle=false;
-        String q=query.replaceFirst("^[\\s,:—-]+","").trim();
+        // ASR leaves commas and dashes at the edges («Eminem,»); they break Navidrome's search.
+        String q=edges(query);
         Matcher mix=Pattern.compile("^(.*?)[\\s,]*(?:вперемешку|в случайном порядке|в перемешку|перемешанн[а-яё]*|рандомно)$",FLAGS).matcher(q);
-        if(mix.matches()){q=mix.group(1).trim();shuffle=true;}
+        if(mix.matches()){q=edges(mix.group(1));shuffle=true;}
         String l=q.toLowerCase(new Locale("ru")).replace('ё','е');
-        if(l.length()==0||l.matches("(?:что[ -]?(?:нибудь|то)|случайн[а-я]*(?: (?:музыку|песни|треки))?|музыку|рандом|микс|всю музыку|все|мою музыку|любую музыку|что угодно)"))
+        if(l.length()==0||l.matches("(?:что[ -]?(?:нибудь|то)|случайн[а-я]*(?: (?:музыку|песни|треки))?|музыку|рандом|микс|всю музыку|все|мою музыку|любую музыку|что угодно|(?:всю |мою )?(?:библиотеку|медиатеку|коллекцию))"))
             return new Request("random","",true);
-        if(l.matches("(?:избранное|любимое|любимые(?: песни| треки)?|мои лайки|лайкнутое|понравившееся|отмеченное)"))
+        if(l.matches("(?:(?:мое |мои )?избранн(?:ое|ые(?: песни| треки)?)|любимое|любимые(?: песни| треки)?|мои лайки|лайкнутое|понравившееся|отмеченное)"))
             return new Request("starred","",true);
         String[][] kinds={
             {"artist","(?:исполнителя|исполнитель|артиста|артист|группу|группа|группы|певца|певицу|музыканта)"},

@@ -253,7 +253,13 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
             catch(Exception failure){libraryLoadedAt=0;error="library: "+message(failure);}
         }});
     }
+    /** Navidrome tokenises the search text: punctuation from speech recognition only hurts. */
+    static String term(String query){
+        String cleaned=query.replaceAll("[^\\p{L}\\p{N}'&]+"," ").trim();
+        return cleaned.length()==0?query:cleaned;
+    }
     Subsonic.Results candidates(String query)throws Exception{
+        query=term(query);
         Subsonic.Results results=subsonic.search(query,10,10,50);
         if(Fuzzy.cyrillic(query)){
             String latin=Fuzzy.translit(query);
@@ -303,11 +309,20 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
             Fuzzy.Choice split=splitSong(q,allArtists);
             if(split!=null&&(choice==null||split.score>choice.score))choice=split;
         }
+        List<Item> pool=found.songs;
         if(choice==null){
             Subsonic.Results words=wordCandidates(q);
-            choice=Fuzzy.choose(q,union(allArtists,words.artists),union(allAlbums,words.albums),union(found.songs,words.songs));
+            pool=union(found.songs,words.songs);
+            choice=Fuzzy.choose(q,union(allArtists,words.artists),union(allAlbums,words.albums),pool);
         }
-        if(choice==null&&!found.songs.isEmpty())choice=new Fuzzy.Choice(found.songs.get(0),0);
+        if(choice==null&&("artist".equals(kind)||"auto".equals(kind))){
+            // A track artist without own albums is missing from getArtists: find them through songs.
+            for(Item song:pool)if(Fuzzy.similarity(q,song.artist)>=0.85){
+                List<Item> songs=songsBy(song.artist,song.artistId);
+                if(!songs.isEmpty()){Collections.shuffle(songs);return new Queue(songs);}
+            }
+        }
+        if(choice==null&&!pool.isEmpty())choice=new Fuzzy.Choice(pool.get(0),0);
         if(choice==null)throw new NotFound(q);
         return queue(choice.item,request.shuffle);
     }
@@ -323,6 +338,16 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
         if(title==null||title.score<0.6)return null;
         return new Fuzzy.Choice(title.item,(split.score+title.score)/2);
     }
+    /** Songs where the artist takes part, including features and tracks on other artists' albums. */
+    List<Item> songsBy(String name,String id)throws Exception{
+        String key=Fuzzy.norm(name);
+        List<Item> result=new ArrayList<Item>();
+        for(Item song:subsonic.search(term(name),0,0,500).songs){
+            String artist=Fuzzy.norm(song.artist);
+            if(song.artistId.equals(id)||(" "+artist+" ").contains(" "+key+" ")||Fuzzy.similarity(name,song.artist)>=0.85)result.add(song);
+        }
+        return result;
+    }
     static Fuzzy.Choice bestTitle(String title,List<Item> songs){
         Item best=null;double score=0;
         for(Item song:songs){double s=Fuzzy.similarity(title,song.name);if(s>score){score=s;best=song;}}
@@ -331,6 +356,7 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
     Queue queue(final Item item,boolean shuffle)throws Exception{
         if("artist".equals(item.kind)){
             List<Item> songs=subsonic.artistSongs(item.id,500);
+            if(songs.isEmpty())songs=songsBy(item.name,item.id);
             if(songs.isEmpty())throw new NotFound(item.name);
             if(shuffle||!"0".equals(config.get("ARTIST_SHUFFLE","1")))Collections.shuffle(songs);
             return new Queue(songs);

@@ -23,7 +23,8 @@ public final class Player {
     int index=-1,errors,generation;
     boolean prepared,wantPlay,repeatOne,endless,scrobbled;
     float duck=1;
-    long preparingSince;
+    long preparingSince,preparedAt;
+    int lastPosition=-1,stalledSeconds;
     String error="";
 
     Player(Handler handler,StreamProxy proxy,Events events){
@@ -33,6 +34,14 @@ public final class Player {
     final Runnable tick=new Runnable(){public void run(){
         try{
             if(media!=null&&!prepared&&wantPlay&&SystemClock.elapsedRealtime()-preparingSince>45000)failed("PrepareTimeout");
+            if(media!=null&&prepared&&wantPlay){
+                // A track counts as playable once it has really advanced; a frozen position means a dead stream.
+                int position=media.getCurrentPosition();
+                if(position>5000)errors=0;
+                stalledSeconds=position==lastPosition?stalledSeconds+5:0;
+                lastPosition=position;
+                if(stalledSeconds>=20){failed("Stalled at "+position/1000+" s");handler.postDelayed(this,5000);return;}
+            }
             if(media!=null&&prepared&&!scrobbled&&media.isPlaying()){
                 int duration=media.getDuration(),position=media.getCurrentPosition();
                 if(duration>30000&&position>=Math.min(duration/2,240000)){scrobbled=true;events.listened(current());}
@@ -61,7 +70,7 @@ public final class Player {
             media.setVolume(duck,duck);
             media.setOnPreparedListener(new MediaPlayer.OnPreparedListener(){public void onPrepared(MediaPlayer mp){
                 if(request!=generation)return;
-                prepared=true;errors=0;
+                prepared=true;preparedAt=SystemClock.elapsedRealtime();lastPosition=-1;stalledSeconds=0;
                 try{if(wantPlay)mp.start();}catch(RuntimeException failure){failed("start: "+failure);return;}
                 events.started(current());
             }});
@@ -71,7 +80,13 @@ public final class Player {
                 if(repeatOne)load(index);else advance();
             }});
             media.setOnErrorListener(new MediaPlayer.OnErrorListener(){public boolean onError(MediaPlayer mp,int what,int extra){
-                if(request==generation)failed("MediaPlayer "+what+"/"+extra);
+                if(request!=generation)return true;
+                // Android 6 MediaPlayer asks for subtitle tracks after prepare; this firmware's player
+                // (awplayer) refuses, and the framework reports MEDIA_ERROR_UNSUPPORTED for a playable
+                // stream. Ignore exactly that right after prepare; the stall check catches real failures.
+                if(what==MediaPlayer.MEDIA_ERROR_UNKNOWN&&extra==MediaPlayer.MEDIA_ERROR_UNSUPPORTED&&prepared
+                    &&SystemClock.elapsedRealtime()-preparedAt<3000)return true;
+                failed("MediaPlayer "+what+"/"+extra);
                 return true;
             }});
             media.setDataSource(proxy.local(song.id,transcode.contains("*")||transcode.contains(song.suffix.toLowerCase(Locale.ROOT))));

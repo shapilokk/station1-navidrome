@@ -43,6 +43,10 @@ public final class Check {
         request(parser,"включи в нави дроме Земфиру","auto \"Земфиру\"");
         request(parser,"включи в домашней медиатеке Наутилус","auto \"Наутилус\"");
         request(parser,"включи песни Кино в навидроме","artist \"Кино\"");
+        request(parser,"включи в навидроме исполнителя Eminem,","artist \"Eminem\"");
+        request(parser,"включи на сервере — Eminem.","auto \"Eminem\"");
+        request(parser,"включи в навидроме мою библиотеку","random shuffle");
+        request(parser,"включи в навидроме моё избранное","starred shuffle");
         request(parser,"Алиса, включи NCS в Spotify",null);
         request(parser,"Алиса, включи в Саундклауде NCS",null);
         request(parser,"Алиса, включи свет",null);
