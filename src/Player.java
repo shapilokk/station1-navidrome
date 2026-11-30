@@ -62,7 +62,7 @@ public final class Player {
             media.setOnPreparedListener(new MediaPlayer.OnPreparedListener(){public void onPrepared(MediaPlayer mp){
                 if(request!=generation)return;
                 prepared=true;errors=0;
-                if(wantPlay)mp.start();
+                try{if(wantPlay)mp.start();}catch(RuntimeException failure){failed("start: "+failure);return;}
                 events.started(current());
             }});
             media.setOnCompletionListener(new MediaPlayer.OnCompletionListener(){public void onCompletion(MediaPlayer mp){

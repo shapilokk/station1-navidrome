@@ -442,7 +442,22 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
     }
 
     public static void main(String[] args)throws Exception{
+        // Android's default handler logs only to logcat and SIGKILLs the process (exit 137).
+        // Keep the stack trace in service.log; a dead main looper needs a restart, other threads do not.
+        final Thread mainThread=Thread.currentThread();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler(){public void uncaughtException(Thread thread,Throwable failure){
+            StringWriter trace=new StringWriter();failure.printStackTrace(new PrintWriter(trace));
+            log("uncaught exception in thread "+thread.getName()+": "+trace);
+            if(thread==mainThread)System.exit(3);
+        }});
         Looper.prepareMainLooper();
+        // MediaPlayer on Android 6 builds a SubtitleController from ActivityThread.currentApplication()
+        // after prepare; in a bare app_process that is null and its helper thread crashes.
+        try{
+            Class<?> type=Class.forName("android.app.ActivityThread");
+            type.getMethod("systemMain").invoke(null);
+            if(type.getMethod("currentApplication").invoke(null)==null)log("warning: no application context, MediaPlayer may fail");
+        }catch(Throwable failure){log("warning: system context unavailable: "+message(failure));}
         final NavidromeService service=new NavidromeService(new File(args[0]));
         new Thread(service.proxy,"navidrome-proxy").start();
         Thread control=new Thread(new Runnable(){public void run(){

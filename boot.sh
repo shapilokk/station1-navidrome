@@ -8,10 +8,12 @@ BB=/sbin/busybox
 [ ! -f "$DIR/disabled" ] || exit 0
 [ -f "$DIR/navidrome.jar" ] || exit 1
 if [ "${1:-}" = supervise ]; then
-    # Started from AliceBridge (an app), the bridge inherits an app's oom_score_adj and the
-    # low memory killer picks it first. -800 is the level of persistent system services;
-    # the service and its helpers inherit it.
-    echo -800 > "/proc/$$/oom_score_adj" 2>/dev/null || true
+    # If the parent is an app process, its oom_score_adj makes the bridge an early target of the
+    # low memory killer. Lower it to -800 (persistent system services), never raise it:
+    # dropbear already gives -1000. The service and its helpers inherit the value.
+    adj=$(cat "/proc/$$/oom_score_adj" 2>/dev/null || echo 0)
+    case "$adj" in ''|*[!0-9-]*) adj=0;; esac
+    [ "$adj" -le -800 ] || echo -800 > "/proc/$$/oom_score_adj" 2>/dev/null || true
     count=0
     while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$count" -lt 90 ]; do sleep 2; count=$((count+1)); done
     while [ ! -f "$DIR/disabled" ]; do
