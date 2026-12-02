@@ -117,6 +117,16 @@ public final class Fuzzy {
         }
         return best;
     }
+    /** Most played first, then higher rated, then starred; ties keep their order (stable sort). */
+    public static List<Item> byPopularity(List<Item> songs){
+        List<Item> sorted=new ArrayList<Item>(songs);
+        Collections.sort(sorted,new Comparator<Item>(){public int compare(Item a,Item b){
+            if(a.playCount!=b.playCount)return b.playCount-a.playCount;
+            if(a.rating!=b.rating)return b.rating-a.rating;
+            return (b.starred?1:0)-(a.starred?1:0);
+        }});
+        return sorted;
+    }
     static String join(String[] words,int from,int to){
         StringBuilder out=new StringBuilder();
         for(int i=from;i<to;i++){if(out.length()>0)out.append(' ');out.append(words[i]);}

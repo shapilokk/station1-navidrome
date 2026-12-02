@@ -103,7 +103,9 @@ public final class Subsonic {
         return result;
     }
     static Item song(JSONObject o){
-        return Item.song(o.optString("id"),o.optString("title"),o.optString("artist"),o.optString("artistId"),o.optString("album"),o.optString("albumId"),o.optString("suffix"),o.optInt("duration"));
+        Item song=Item.song(o.optString("id"),o.optString("title"),o.optString("artist"),o.optString("artistId"),o.optString("album"),o.optString("albumId"),o.optString("suffix"),o.optInt("duration"));
+        song.playCount=o.optInt("playCount");song.rating=o.optInt("userRating");song.starred=o.has("starred");
+        return song;
     }
     static List<Item> songs(JSONObject parent,String name){
         List<Item> result=new ArrayList<Item>();
@@ -161,6 +163,22 @@ public final class Subsonic {
         return result;
     }
     List<Item> playlist(String id)throws Exception{return songs(call("getPlaylist","id",id).optJSONObject("playlist"),"entry");}
+    /** Navidrome answers from its agents (Last.fm by default), matched to local files; empty without them. */
+    List<Item> topSongs(String artist,int count)throws Exception{return songs(call("getTopSongs","artist",artist,"count",""+count).optJSONObject("topSongs"),"song");}
+    List<Item> genres()throws Exception{
+        List<Item> result=new ArrayList<Item>();
+        for(JSONObject o:list(call("getGenres").optJSONObject("genres"),"genre"))if(o.optString("value").length()>0)result.add(Item.genre(o.optString("value"),o.optInt("songCount")));
+        return result;
+    }
+    List<Item> genreSongs(String genre,int count)throws Exception{
+        return songs(call("getSongsByGenre","genre",genre,"count",""+Math.min(count,500)).optJSONObject("songsByGenre"),"song");
+    }
+    List<Item> frequentAlbums(int size)throws Exception{
+        List<Item> result=new ArrayList<Item>();
+        for(JSONObject o:list(call("getAlbumList2","type","frequent","size",""+size).optJSONObject("albumList2"),"album"))
+            result.add(Item.album(o.optString("id"),o.optString("name"),o.optString("artist"),o.optString("artistId")));
+        return result;
+    }
     void star(String id,boolean on)throws Exception{call(on?"star":"unstar","id",id);}
     void scrobble(String id,boolean submission)throws Exception{call("scrobble","id",id,"submission",submission?"true":"false");}
     String streamUrl(String id,String format,int maxBitRate)throws Exception{

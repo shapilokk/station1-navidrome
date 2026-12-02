@@ -43,7 +43,7 @@ case "$command" in
         case "${1:-on}" in on) value=1;; off) value=0;; *) echo 'Usage: control.sh debug on|off'; exit 1;; esac
         tool set DEBUG "$value"; tool reload >/dev/null 2>&1 || true;;
     parse) tool parse "$*";;
-    say|play|resolve) tool "$command" "$*";;
+    say|play|find|top|resolve) tool "$command" "$*";;
     random) tool play '';;
     pause|resume|next|previous|position|shuffle|star|unstar|stop|reload) tool "$command";;
     seek) tool seek "${1:?seconds}";;
@@ -52,7 +52,7 @@ case "$command" in
     restart) stop_service; rm -f "$DIR/disabled"; sh "$DIR/boot.sh"; echo 'Navidrome bridge restarted';;
     stop-service) stop_service; echo 'Navidrome bridge stopped until the next start or reboot';;
     log) "$BB" tail -n "${1:-40}" "$DIR/service.log";;
-    *) echo 'Usage: control.sh status|configure URL USER|set KEY VALUE|debug on|off|parse PHRASE|say PHRASE|play QUERY|resolve QUERY|random'
+    *) echo 'Usage: control.sh status|configure URL USER|set KEY VALUE|debug on|off|parse PHRASE|say PHRASE|play QUERY|find QUERY|top [ARTIST]|resolve QUERY|random'
        echo '                  pause|resume|next|previous|seek SECONDS|position|shuffle|repeat on|off|star|unstar|stop|restart|log'
        exit 1;;
 esac

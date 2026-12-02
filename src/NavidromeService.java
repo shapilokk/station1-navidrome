@@ -28,7 +28,7 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
     volatile boolean active,queueReady;
     volatile int generation,requests,controls,failures;
     volatile String error="";
-    volatile List<Item> artists=Collections.emptyList(),albums=Collections.emptyList();
+    volatile List<Item> artists=Collections.emptyList(),albums=Collections.emptyList(),genres=Collections.emptyList();
     volatile long libraryLoadedAt;
     final LinkedList<String> recent=new LinkedList<String>();
 
@@ -81,6 +81,7 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
     // ---- Alice voice (called on the IPC thread) ----
     public boolean phrase(String text){
         CommandParser.Request request=parser.parse(text);
+        if(request==null&&active)request=parser.parseActive(text);
         CommandParser.Control control=request==null&&active&&queueReady?CommandParser.control(text):null;
         String decision=request!=null?"play "+request:control!=null?"control "+control:"native";
         if(request==null&&control==null&&active&&CommandParser.otherMusic(text)){
@@ -251,6 +252,7 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
         background.execute(new Runnable(){public void run(){
             try{artists=client.artists();albums=client.albums(20000);}
             catch(Exception failure){libraryLoadedAt=0;error="library: "+message(failure);}
+            try{genres=client.genres();}catch(Exception failure){log("genres unavailable: "+message(failure));}
         }});
     }
     /** Navidrome tokenises the search text: punctuation from speech recognition only hurts. */
@@ -288,16 +290,25 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
         if("starred".equals(kind)){
             List<Item> songs=subsonic.starred();
             if(songs.isEmpty())throw new NotFound("no starred songs");
-            Collections.shuffle(songs);return new Queue(songs);
+            if(!request.ordered)Collections.shuffle(songs);
+            return new Queue(songs);
         }
         if("playlist".equals(kind)){
+            // Playlists play shuffled unless «по порядку» was said.
             Fuzzy.Choice playlist=Fuzzy.best(q,subsonic.playlists());
             if(playlist!=null&&playlist.score>=0.6){
                 List<Item> songs=subsonic.playlist(playlist.item.id);
-                if(request.shuffle)Collections.shuffle(songs);
+                if(!request.ordered)Collections.shuffle(songs);
                 if(!songs.isEmpty())return new Queue(songs);
             }
         }
+        if("top".equals(kind))return top(q);
+        if("genre".equals(kind)){
+            Queue genre=genre(q,0.75,request);
+            if(genre!=null)return genre;
+            kind="search";
+        }
+        if("search".equals(kind))return search(q,request);
         Subsonic.Results found=candidates(q);
         List<Item> allArtists=union(found.artists,artists),allAlbums=union(found.albums,albums);
         Fuzzy.Choice choice=null;
@@ -305,6 +316,11 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
         else if("album".equals(kind)){choice=Fuzzy.best(q,allAlbums);if(choice!=null&&choice.score<0.7)choice=null;}
         else if("song".equals(kind)){choice=Fuzzy.best(q,found.songs);if(choice!=null&&choice.score<0.62)choice=null;}
         if(choice==null)choice=Fuzzy.choose(q,allArtists,allAlbums,found.songs);
+        if("auto".equals(kind)&&(choice==null||choice.score<0.9)){
+            // «включи на сервере рок»: a genre name said on its own.
+            Fuzzy.Choice genre=Fuzzy.best(q,genres);
+            if(genre!=null&&genre.score>=0.9&&(choice==null||genre.score>choice.score)){Queue queue=genre(q,0.9,request);if(queue!=null)return queue;}
+        }
         if(choice==null||choice.score<0.85){
             Fuzzy.Choice split=splitSong(q,allArtists);
             if(split!=null&&(choice==null||split.score>choice.score))choice=split;
@@ -324,7 +340,73 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
         }
         if(choice==null&&!pool.isEmpty())choice=new Fuzzy.Choice(pool.get(0),0);
         if(choice==null)throw new NotFound(q);
-        return queue(choice.item,request.shuffle);
+        return queue(choice.item,request);
+    }
+    static final int SELECTION=500;
+    /** «найди …»: songs matching by title, artist, album or genre, shuffled into one queue. */
+    Queue search(String q,CommandParser.Request request)throws Exception{
+        Subsonic.Results found=subsonic.search(term(q),20,20,SELECTION);
+        if(Fuzzy.cyrillic(q))try{found.add(subsonic.search(term(Fuzzy.translit(q)),20,20,SELECTION));}catch(Exception ignored){}
+        List<Item> songs=new ArrayList<Item>(found.songs);
+        int sources=0;
+        for(Item artist:union(found.artists,artists)){
+            if(songs.size()>=SELECTION)break;
+            if(Fuzzy.similarity(q,artist.name)<0.85)continue;
+            List<Item> own=subsonic.artistSongs(artist.id,SELECTION);
+            Subsonic.Results.merge(songs,own.isEmpty()?songsBy(artist.name,artist.id):own);sources++;
+        }
+        for(Item album:union(found.albums,albums)){
+            if(songs.size()>=SELECTION)break;
+            if(Fuzzy.albumScore(q,album)>=0.85){Subsonic.Results.merge(songs,subsonic.album(album.id));sources++;}
+        }
+        Fuzzy.Choice genre=Fuzzy.best(q,genres);
+        if(genre!=null&&genre.score>=0.85&&songs.size()<SELECTION){Subsonic.Results.merge(songs,subsonic.genreSongs(genre.item.name,SELECTION));sources++;}
+        if(songs.isEmpty()){
+            // Recognition spelled a foreign name in Cyrillic: keep songs that sound like the query.
+            for(Item song:wordCandidates(q).songs)
+                if(Fuzzy.similarity(q,song.artist)>=0.8||Fuzzy.similarity(q,song.name)>=0.8||Fuzzy.similarity(q,song.album)>=0.8)songs.add(song);
+        }
+        if(songs.isEmpty())throw new NotFound(q);
+        if(!request.ordered)Collections.shuffle(songs);
+        log("search: "+songs.size()+" songs, "+sources+" artist/album/genre matches");
+        return new Queue(songs.size()>SELECTION?new ArrayList<Item>(songs.subList(0,SELECTION)):songs);
+    }
+    Queue genre(String q,double threshold,CommandParser.Request request)throws Exception{
+        Fuzzy.Choice genre=Fuzzy.best(q,genres);
+        if(genre==null||genre.score<threshold)return null;
+        List<Item> songs=subsonic.genreSongs(genre.item.name,SELECTION);
+        if(songs.isEmpty())return null;
+        if(!request.ordered)Collections.shuffle(songs);
+        return new Queue(songs);
+    }
+    /**
+     * «топ песен Eminem»: Navidrome's top list (its Last.fm agent, matched to local files) first,
+     * then the artist's other songs by local play count, rating and star. Without an artist:
+     * songs of the most played albums by play count.
+     */
+    Queue top(String q)throws Exception{
+        List<Item> result=new ArrayList<Item>();
+        if(q.length()==0){
+            for(Item album:subsonic.frequentAlbums(20))Subsonic.Results.merge(result,subsonic.album(album.id));
+            if(result.isEmpty())throw new NotFound("no play statistics yet");
+            result=Fuzzy.byPopularity(result);
+            log("top: "+result.size()+" songs from the most played albums");
+            return new Queue(result.size()>200?new ArrayList<Item>(result.subList(0,200)):result);
+        }
+        Subsonic.Results found=candidates(q);
+        Fuzzy.Choice artist=Fuzzy.best(q,union(found.artists,artists));
+        String name=artist!=null&&artist.score>=0.7?artist.item.name:null,id=name==null?"":artist.item.id;
+        if(name==null)for(Item song:union(found.songs,wordCandidates(q).songs))if(Fuzzy.similarity(q,song.artist)>=0.85){name=song.artist;break;}
+        if(name==null)throw new NotFound(q);
+        List<Item> external=Collections.emptyList();
+        try{external=subsonic.topSongs(name,50);}catch(Exception failure){log("getTopSongs: "+message(failure));}
+        Subsonic.Results.merge(result,external);
+        List<Item> own=id.length()>0?subsonic.artistSongs(id,500):Collections.<Item>emptyList();
+        if(own.isEmpty())own=songsBy(name,id);
+        Subsonic.Results.merge(result,Fuzzy.byPopularity(own));
+        if(result.isEmpty())throw new NotFound(q);
+        log("top: "+external.size()+" from Navidrome's top list, "+(result.size()-external.size())+" by play count");
+        return new Queue(result.size()>200?new ArrayList<Item>(result.subList(0,200)):result);
     }
     /** «Кино группа крови»: artist at one end, song title in the rest. */
     Fuzzy.Choice splitSong(String q,List<Item> allArtists)throws Exception{
@@ -353,18 +435,18 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
         for(Item song:songs){double s=Fuzzy.similarity(title,song.name);if(s>score){score=s;best=song;}}
         return best==null?null:new Fuzzy.Choice(best,score);
     }
-    Queue queue(final Item item,boolean shuffle)throws Exception{
+    Queue queue(final Item item,CommandParser.Request request)throws Exception{
         if("artist".equals(item.kind)){
             List<Item> songs=subsonic.artistSongs(item.id,500);
             if(songs.isEmpty())songs=songsBy(item.name,item.id);
             if(songs.isEmpty())throw new NotFound(item.name);
-            if(shuffle||!"0".equals(config.get("ARTIST_SHUFFLE","1")))Collections.shuffle(songs);
+            if(!request.ordered&&(request.shuffle||!"0".equals(config.get("ARTIST_SHUFFLE","1"))))Collections.shuffle(songs);
             return new Queue(songs);
         }
         if("album".equals(item.kind)){
             List<Item> songs=subsonic.album(item.id);
             if(songs.isEmpty())throw new NotFound(item.name);
-            if(shuffle)Collections.shuffle(songs);
+            if(request.shuffle)Collections.shuffle(songs);
             return new Queue(songs);
         }
         // A single song starts at once; the artist's other songs follow.
@@ -434,6 +516,8 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
         if("reload".equals(command)){reload();return "Configuration reloaded";}
         if("say".equals(command))return phrase(argument)?"Handled by Navidrome":"Left to Alice";
         if("play".equals(command)){play(CommandParser.request(argument));return "Searching: "+CommandParser.request(argument);}
+        if("find".equals(command)){CommandParser.Request r=CommandParser.request(argument,true);play(r);return "Searching: "+r;}
+        if("top".equals(command)){CommandParser.Request r=new CommandParser.Request("top",CommandParser.edges(argument),false,true);play(r);return "Searching: "+r;}
         if("resolve".equals(command)){
             if(subsonic==null)return "Navidrome is not configured";
             try{
@@ -462,7 +546,7 @@ public final class NavidromeService implements AliceVoice.Listener, Player.Event
             .put("handled",voice==null?0:voice.handledCount).put("duplicates",voice==null?0:voice.duplicates).put("reconnects",voice==null?0:voice.reconnects)
             .put("error",voice==null?"":voice.error));
         result.put("requests",requests).put("controls",controls).put("failures",failures).put("streamFailures",proxy.failures).put("error",error);
-        result.put("library",new JSONObject().put("artists",artists.size()).put("albums",albums.size()));
+        result.put("library",new JSONObject().put("artists",artists.size()).put("albums",albums.size()).put("genres",genres.size()));
         synchronized(recent){if(!recent.isEmpty())result.put("recent",new JSONArray(recent));}
         return result;
     }

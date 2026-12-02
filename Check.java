@@ -47,6 +47,23 @@ public final class Check {
         request(parser,"включи на сервере — Eminem.","auto \"Eminem\"");
         request(parser,"включи в навидроме мою библиотеку","random shuffle");
         request(parser,"включи в навидроме моё избранное","starred shuffle");
+        request(parser,"включи в навидроме плейлист для бега по порядку","playlist \"для бега\" ordered");
+        request(parser,"найди в навидроме Eminem","search \"Eminem\"");
+        request(parser,"найди на сервере песни Кино","search \"Кино\"");
+        request(parser,"поищи в облаке рок","search \"рок\"");
+        request(parser,"найди в навидроме музыку в жанре рок","genre \"рок\"");
+        request(parser,"включи в навидроме жанр джаз","genre \"джаз\"");
+        request(parser,"включи на сервере музыку в стиле хип хоп","genre \"хип хоп\"");
+        request(parser,"включи в навидроме топ песен Eminem","top \"Eminem\" ordered");
+        request(parser,"включи в навидроме лучшие песни артиста Eminem","top \"Eminem\" ordered");
+        request(parser,"включи лучшие песни Eminem на сервере","top \"Eminem\" ordered");
+        request(parser,"включи на сервере популярные песни у Кино","top \"Кино\" ordered");
+        request(parser,"включи в навидроме топ песен","top ordered");
+        request(parser,"включи в навидроме хиты","top ordered");
+        request(parser,"найди Eminem",null);
+        expect("search \"Eminem\"".equals(String.valueOf(parser.parseActive("найди песни Eminem"))),"active search");
+        expect("genre \"рок\"".equals(String.valueOf(parser.parseActive("подбери музыку в жанре рок"))),"active genre");
+        expect(parser.parseActive("найди аптеку")==null,"pharmacy stays with Alice");
         request(parser,"Алиса, включи NCS в Spotify",null);
         request(parser,"Алиса, включи в Саундклауде NCS",null);
         request(parser,"Алиса, включи свет",null);
@@ -124,6 +141,16 @@ public final class Check {
         split=Fuzzy.split("группа крови кино",artists);
         expect(split!=null&&"a1".equals(split.artist.id)&&"группа крови".equals(split.rest),"split tail");
         expect(Fuzzy.similarity("ван мор тайм","One More Time")>=0.6,"title translit "+Fuzzy.similarity("ван мор тайм","One More Time"));
+
+        List<Item> genres=Arrays.asList(Item.genre("Rock",10),Item.genre("Jazz",5),Item.genre("Hip-Hop",7),Item.genre("Electronic",3),Item.genre("Pop",9));
+        for(String[] g:new String[][]{{"рок","Rock"},{"джаз","Jazz"},{"хип хоп","Hip-Hop"},{"электроника","Electronic"},{"поп","Pop"}}){
+            Fuzzy.Choice genre=Fuzzy.best(g[0],genres);
+            expect(genre!=null&&g[1].equals(genre.item.name)&&genre.score>=0.9,"genre "+g[0]+" → "+genre);
+        }
+        Item p1=Item.song("p1","A","X","x","","","mp3",1),p2=Item.song("p2","B","X","x","","","mp3",1),p3=Item.song("p3","C","X","x","","","mp3",1),p4=Item.song("p4","D","X","x","","","mp3",1);
+        p1.playCount=2;p2.playCount=9;p3.playCount=2;p3.rating=5;p4.starred=true;
+        List<Item> popular=Fuzzy.byPopularity(Arrays.asList(p1,p2,p3,p4));
+        expect(popular.get(0)==p2&&popular.get(1)==p3&&popular.get(2)==p1&&popular.get(3)==p4,"popularity order");
 
         expect(AliceVoice.decode(AliceVoice.number(253,210)).number(253,0)==210,"varint");
         try{AliceVoice.decode(new byte[]{(byte)0x80});throw new AssertionError("truncated varint");}catch(IOException expected){}

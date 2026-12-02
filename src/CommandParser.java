@@ -5,16 +5,21 @@ import java.util.regex.*;
 public final class CommandParser {
     static final int FLAGS=Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE;
     static final String SERVICE="(?:navi\\s*drome|навидром[а-яё]*|нави\\s+дром[а-яё]*|навидрон[а-яё]*|нави\\s+дрон[а-яё]*)";
-    static final String VERB="(?:включи|включай|поставь|сыграй|играй|запусти|найди)";
+    /** Group 1 is the verb: «найди / поищи / подбери / собери» build a shuffled selection of everything that matches. */
+    static final String VERB="(включи|включай|поставь|сыграй|играй|запусти|найди|поищи|подбери|собери)";
+    static final String SEARCH_VERB="(?:найди|поищи|подбери|собери)";
+    static final String TOP="(?:топ(?:\\s+(?:песен|треков|хитов|композиций))?|топовые (?:песни|треки)|лучшие (?:песни|треки|хиты|композиции)|лучшее"
+        +"|самые популярные (?:песни|треки)|популярные (?:песни|треки)|самое популярное|хиты)";
     static final String POLITE="(?:\\s+(?:мне|нам|пожалуйста))*";
     /** Words that look like "включи ..." but must not stop the music: smart home, volume, timers. */
     static final Pattern NOT_MUSIC=Pattern.compile(".*(?:свет|ламп|люстр|подсветк|ночник|телевизор|кондиционер|чайник|пылесос|обогрев|увлажнител|розетк|будильник|таймер|напоминани|вентилятор|бойлер|отоплени|громк|громче|тише|звук).*",FLAGS);
     static final Pattern OTHER_MUSIC=Pattern.compile(".*(?:(?:включи|поставь|сыграй|запусти) .+|sound\\s*cloud|саунд\\s*клауд|spotify|спотифа).*",FLAGS);
 
     public static final class Request {
-        public final String kind,query;public final boolean shuffle;
-        Request(String kind,String query,boolean shuffle){this.kind=kind;this.query=query;this.shuffle=shuffle;}
-        public String toString(){return kind+(query.length()>0?" \""+query+"\"":"")+(shuffle?" shuffle":"");}
+        public final String kind,query;public final boolean shuffle,ordered;
+        Request(String kind,String query,boolean shuffle){this(kind,query,shuffle,false);}
+        Request(String kind,String query,boolean shuffle,boolean ordered){this.kind=kind;this.query=query;this.shuffle=shuffle;this.ordered=ordered;}
+        public String toString(){return kind+(query.length()>0?" \""+query+"\"":"")+(shuffle?" shuffle":"")+(ordered?" ordered":"");}
     }
     public static final class Control {
         public final String command;public final long seconds;
@@ -27,6 +32,8 @@ public final class CommandParser {
         +"(?:сервер[а-яё]*|облач?к[а-яё]*|облачн[а-яё]*\\s+хранилищ[а-яё]*)";
 
     final Pattern prefix,suffix,bare;
+    /** In Navidrome mode «найди песни / музыку / треки …» needs no service word: «найди аптеку» stays with Alice. */
+    static final Pattern ACTIVE_SEARCH=Pattern.compile("^"+SEARCH_VERB+POLITE+"\\s+(?:песни|треки|музыку|композиции)\\s+(.{1,180})$",FLAGS);
     public CommandParser(List<String> aliases,boolean serverWords){
         StringBuilder service=new StringBuilder(SERVICE.substring(0,SERVICE.length()-1));
         for(String alias:aliases){alias=clean(alias);if(alias.length()>1)service.append('|').append(Pattern.quote(alias).replace(" ","\\E\\s+\\Q"));}
@@ -36,7 +43,7 @@ public final class CommandParser {
             +(serverWords?"|(?:в|во|на|из|с|со)\\s+"+SERVER:"")+")";
         prefix=Pattern.compile("^"+VERB+POLITE+"\\s+"+place+"(?:[\\s,:—-]+(.{1,180}))?$",FLAGS);
         suffix=Pattern.compile("^"+VERB+POLITE+"\\s+(.{1,180}?)\\s+"+place+"$",FLAGS);
-        bare=Pattern.compile("^(?:"+VERB+POLITE+"\\s+)?"+service+"$",FLAGS);
+        bare=Pattern.compile("^(?:"+VERB.replace("(включи","(?:включи")+POLITE+"\\s+)?"+service+"$",FLAGS);
     }
     public CommandParser(){this(Collections.<String>emptyList(),true);}
 
@@ -53,32 +60,47 @@ public final class CommandParser {
         Matcher m=prefix.matcher(text);
         if(!m.matches())m=suffix.matcher(text);
         if(!m.matches())return null;
-        String query=m.group(1)==null?"":m.group(1).trim();
-        return request(query);
+        String query=m.group(2)==null?"":m.group(2).trim();
+        return request(query,m.group(1).toLowerCase(new Locale("ru")).matches(SEARCH_VERB));
+    }
+    /** Only while Navidrome plays: «найди песни Eminem» without naming the service. */
+    public Request parseActive(String text){
+        Matcher m=ACTIVE_SEARCH.matcher(clean(text));
+        return m.matches()?request(m.group(1),true):null;
     }
     static String edges(String text){return text.replaceAll("^[\\s,;:—–-]+|[\\s,;:—–.!?-]+$","").trim();}
-    static Request request(String query){
-        boolean shuffle=false;
+    static Request request(String query){return request(query,false);}
+    static Request request(String query,boolean search){
+        boolean shuffle=false,ordered=false;
         // ASR leaves commas and dashes at the edges («Eminem,»); they break Navidrome's search.
         String q=edges(query);
         Matcher mix=Pattern.compile("^(.*?)[\\s,]*(?:вперемешку|в случайном порядке|в перемешку|перемешанн[а-яё]*|рандомно)$",FLAGS).matcher(q);
         if(mix.matches()){q=edges(mix.group(1));shuffle=true;}
+        Matcher order=Pattern.compile("^(.*?)[\\s,]*(?:по порядку|подряд|в исходном порядке|без перемешивания)$",FLAGS).matcher(q);
+        if(order.matches()){q=edges(order.group(1));ordered=true;shuffle=false;}
         String l=q.toLowerCase(new Locale("ru")).replace('ё','е');
         if(l.length()==0||l.matches("(?:что[ -]?(?:нибудь|то)|случайн[а-я]*(?: (?:музыку|песни|треки))?|музыку|рандом|микс|всю музыку|все|мою музыку|любую музыку|что угодно|(?:всю |мою )?(?:библиотеку|медиатеку|коллекцию))"))
             return new Request("random","",true);
         if(l.matches("(?:(?:мое |мои )?избранн(?:ое|ые(?: песни| треки)?)|любимое|любимые(?: песни| треки)?|мои лайки|лайкнутое|понравившееся|отмеченное)"))
-            return new Request("starred","",true);
+            return new Request("starred","",!ordered,ordered);
+        // «топ песен Eminem», «лучшие песни артиста Eminem», «топ песен»: most popular first.
+        Matcher top=Pattern.compile("^"+TOP+"(?:\\s+(?:у|от|артиста|исполнителя|группы|певца|певицы))?(?:\\s+(.{1,180}))?$",FLAGS).matcher(q);
+        if(top.matches())return new Request("top",top.group(1)==null?"":edges(top.group(1)),false,true);
         String[][] kinds={
-            {"artist","(?:исполнителя|исполнитель|артиста|артист|группу|группа|группы|певца|певицу|музыканта)"},
-            {"album","(?:альбом|альбома|пластинку|диск)"},
-            {"song","(?:песню|песня|трек|композицию|сингл)"},
+            {"genre","(?:жанр|стиль|(?:музыку |песни |треки )?(?:в жанре|в стиле))"},
             {"playlist","(?:плейлист|плей лист|плэйлист|подборку)"},
+            {"album","(?:альбом|альбома|пластинку|диск)"},
+            {"artist","(?:исполнителя|исполнитель|артиста|артист|группу|группа|группы|певца|певицу|музыканта)"},
+            {"song","(?:песню|песня|трек|композицию|сингл)"},
             {"artist","(?:песни|музыку|треки)"}};
         for(String[] kind:kinds){
             Matcher k=Pattern.compile("^"+kind[1]+"\\s+(.{1,180})$",FLAGS).matcher(q);
-            if(k.matches())return new Request(kind[0],k.group(1).trim(),shuffle);
+            if(!k.matches())continue;
+            // «найди песни / группу X» means everything about X, not one artist's discography.
+            String type=search&&("artist".equals(kind[0])||"song".equals(kind[0]))?"search":kind[0];
+            return new Request(type,edges(k.group(1)),shuffle,ordered);
         }
-        return new Request("auto",q,shuffle);
+        return new Request(search?"search":"auto",q,shuffle,ordered);
     }
 
     public static Control control(String text){

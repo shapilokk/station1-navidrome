@@ -82,9 +82,10 @@ public final class NavidromeTool {
             else if("parse".equals(command)){
                 NavidromeService.Config config=NavidromeService.Config.read(new File(DIR,"navidrome.conf"));
                 CommandParser parser=new CommandParser(config.list("ALIASES",""),!"0".equals(config.get("SERVER_WORDS","1")));
-                CommandParser.Request request=parser.parse(argument);
+                CommandParser.Request request=parser.parse(argument),activeOnly=request==null?parser.parseActive(argument):null;
                 CommandParser.Control control=CommandParser.control(argument);
                 System.out.println(request!=null?"Navidrome request: "+request
+                    :activeOnly!=null?"Navidrome request (only while Navidrome is active): "+activeOnly
                     :control!=null?"Control (only while Navidrome is active): "+control
                     :CommandParser.otherMusic(argument)?"Other music request: Navidrome pauses and yields"
                     :"Not for Navidrome: left to Alice");
